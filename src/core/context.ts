@@ -6,6 +6,19 @@ import { createLocalizer, resolveReferences } from "./links.ts";
 import { DevError } from "./output.ts";
 import type { ProjectConfig } from "./project-config.ts";
 
+/** How many levels of references the sweep follows when dev.yaml and --depth say nothing. */
+export const DEFAULT_DEPTH = 3;
+
+/**
+ * How a service syncs when dev.yaml says nothing: task sources in full, since they are
+ * where the work starts, and a docs service referenced, if it can refresh what's here. One
+ * whose refresh is its sync, like Figma's check, has no wider scope to leave out.
+ */
+export function defaultSync(entry: ServiceEntry): "full" | "referenced" {
+  const { service } = entry;
+  return service.role === "connected" && !service.tasks && service.refresh && service.refresh !== service.sync ? "referenced" : "full";
+}
+
 export function pluginContext(root: string | null, out: Output): PluginContext {
   return { root, out, interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY) };
 }
@@ -35,7 +48,7 @@ export function serviceContext(
     ...pluginContext(root, out),
     root,
     fetched: new Map(),
-    settings: { fetch: configured?.fetch ?? "within-scope", sync: configured?.sync ?? "full" },
+    settings: { fetch: configured?.fetch ?? "within-scope", sync: configured?.sync ?? defaultSync(entry), depth: configured?.depth ?? DEFAULT_DEPTH },
     folder: entry.service.role === "connected" ? safePath(root, entry.service.id) : null,
     scope,
     credentials() {

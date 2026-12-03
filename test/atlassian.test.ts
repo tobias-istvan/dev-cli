@@ -17,7 +17,7 @@ let base: string;
 let origin: string;
 let server: Server;
 let site: string;
-const state = { searchKeys: ["ABC-1", "ABC-2"], failChild: false, updated: "2026-11-07T09:00:00.000+0000", version: 3, childText: "Child text", crossParent: false };
+const state = { searchKeys: ["ABC-1", "ABC-2"], failChild: false, updated: "2026-11-07T09:00:00.000+0000", version: 3, childText: "Child text", crossParent: false, deep: false };
 
 function issue(key: string) {
   const parent = key === "ABC-1" ? { parent: { key: "ABC-9", fields: { summary: "The epic", issuetype: { name: "Story" } } } } : key === "ABC-2" && state.crossParent ? { parent: { key: "XYZ-8", fields: { summary: "Their epic", issuetype: { name: "Story" } } } } : {};
@@ -46,19 +46,29 @@ function issue(key: string) {
   };
 }
 
+/** Pages that link on, once state.deep is set: the spec links 400, which links back, to a ticket, to 500 and out of the scope; 500 links 600 and back to 400. */
+function deepBody(id: string): string | undefined {
+  const link = (to: string, name: string) => `<a href="${site}/wiki/spaces/SP/pages/${to}/${name}">${name}</a>`;
+  if (id === "100" && state.deep) return `<p>See ${link("400", "Deep")}.</p>`;
+  if (id === "400") return `<p>See ${link("100", "Spec")}, <a href="${site}/browse/ABC-3">a ticket</a>, ${link("500", "Deeper")}, <a href="${site}/wiki/spaces/OT/pages/300/Other">other</a> and <a href="${site}/browse/XYZ-7">theirs</a>.</p>`;
+  if (id === "500") return `<p>See ${link("600", "Deepest")} and ${link("400", "Deep")}.</p>`;
+  if (id === "600") return "<p>The end.</p>";
+  return undefined;
+}
+
 function page(id: string) {
   const child = id === "101";
   return {
     id,
-    title: child ? "Child" : "Spec",
+    title: child ? "Child" : ({ "400": "Deep", "500": "Deeper", "600": "Deepest" } as Record<string, string>)[id] ?? "Spec",
     spaceId: "S1",
     version: { number: state.version, createdAt: "2026-11-05T08:00:00.000Z" },
     _links: { webui: `/spaces/SP/pages/${id}` },
     body: {
       storage: {
-        value: child
+        value: deepBody(id) ?? (child
           ? `<p>${state.childText}</p>`
-          : '<p>See <ac:link><ri:page ri:content-title="Child" /></ac:link>.</p><table><tbody><tr><td>A</td><td>B</td></tr></tbody></table>',
+          : '<p>See <ac:link><ri:page ri:content-title="Child" /></ac:link>.</p><table><tbody><tr><td>A</td><td>B</td></tr></tbody></table>'),
       },
     },
   };
@@ -88,7 +98,8 @@ before(async () => {
 
     if (p === "/wiki/api/v2/spaces/S1") return json(200, { id: "S1", key: "SP" });
     if (p === "/wiki/api/v2/spaces/S2") return json(200, { id: "S2", key: "OT" });
-    if (p === "/wiki/api/v2/pages/101/ancestors") return json(200, { results: [{ id: "100" }] });
+    if (/^\/wiki\/api\/v2\/pages\/(101|400|500|600)\/ancestors$/.test(p)) return json(200, { results: [{ id: "100" }] });
+    if (/^\/wiki\/api\/v2\/pages\/(400|500|600)\/descendants$/.test(p)) return json(200, { results: [] });
     if (p === "/wiki/api/v2/pages/300/ancestors") return json(200, { results: [] });
     if (p === "/wiki/api/v2/pages/300/descendants") return json(200, { results: [] });
     if (p === "/wiki/api/v2/pages/300") return json(200, { ...page("300"), id: "300", title: "Other", spaceId: "S2" });
@@ -99,7 +110,7 @@ before(async () => {
     if (/^\/wiki\/api\/v2\/pages\/\d+\/attachments$/.test(p)) return json(200, { results: [] });
     const pageMatch = p.match(/^\/wiki\/api\/v2\/pages\/(\d+)$/);
     if (pageMatch?.[1] === "101" && state.failChild) return json(400, { message: "Broken page" });
-    if (pageMatch?.[1] && ["100", "101"].includes(pageMatch[1])) return json(200, page(pageMatch[1]));
+    if (pageMatch?.[1] && ["100", "101", "400", "500", "600"].includes(pageMatch[1])) return json(200, page(pageMatch[1]));
     return json(404, {});
   });
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
@@ -243,7 +254,7 @@ test("a JQL-only scope reaches the projects its tickets are in, and keeps parent
 
 test("confluence sync mirrors the page tree with working links, and keeps the old copy when a page fails", async () => {
   const root = await workspace();
-  const first = await dev(root, ["sync", "confluence"]);
+  const first = await dev(root, ["sync", "confluence", "--full"]);
   assert.equal(first.code, 0, first.err);
   assert.match(first.out, /Confluence: 2 new, 0 updated, 0 removed\./);
 
@@ -255,12 +266,12 @@ test("confluence sync mirrors the page tree with working links, and keeps the ol
   assert.ok(existsSync(path.join(root, "confluence", "SP", "Spec-100", "Child-101", "index.md")));
   assert.match(readFileSync(path.join(root, "confluence", "index.md"), "utf8"), /2 items\./);
 
-  assert.match((await dev(root, ["sync", "confluence"])).out, /Confluence: 0 new, 0 updated, 0 removed\./);
+  assert.match((await dev(root, ["sync", "confluence", "--full"])).out, /Confluence: 0 new, 0 updated, 0 removed\./);
   assert.equal(readFileSync(spec, "utf8"), text, "an unchanged page keeps its file byte for byte");
 
   state.failChild = true;
   try {
-    const broken = await dev(root, ["sync", "confluence"]);
+    const broken = await dev(root, ["sync", "confluence", "--full"]);
     assert.equal(broken.code, 1);
     assert.match(broken.err, /1 page failed, so the previous copy was kept/);
     assert.ok(existsSync(path.join(root, "confluence", "SP", "Spec-100", "Child-101", "index.md")));
@@ -335,13 +346,13 @@ test("a whole space can be in scope, alongside pages from other spaces", async (
   assert.equal((await dev(root, ["add", "confluence", "--scope", "{ spaces: [SP], roots: [101] }"])).code, 0);
   assert.match((await dev(root, ["confluence", "scope"])).out, /Confluence syncs: whole space SP and 1 page tree/);
 
-  const synced = await dev(root, ["sync", "confluence"]);
+  const synced = await dev(root, ["sync", "confluence", "--full"]);
   assert.equal(synced.code, 0, synced.err);
   assert.ok(existsSync(path.join(root, "confluence", "SP", "Spec-100", "Child-101", "index.md")), "the space's top-level page and its tree");
   assert.ok(existsSync(path.join(root, "confluence", "SP", "Child-101", "index.md")), "the separately listed page");
 
   assert.equal((await dev(root, ["confluence", "scope", "--set", "{ spaces: [NOPE] }"])).code, 0);
-  const missing = await dev(root, ["sync", "confluence"]);
+  const missing = await dev(root, ["sync", "confluence", "--full"]);
   assert.equal(missing.code, 1);
   assert.match(missing.err, /no Confluence space NOPE/);
 });
@@ -367,11 +378,14 @@ test("only items within the scope are fetched, and the rest are listed with thei
 
 test("--referenced keeps docs that tasks point to up to date, without pulling whole trees", async () => {
   const root = await workspace();
-  const first = await dev(root, ["sync", "--referenced"]);
+  const first = await dev(root, ["sync"]);
   assert.equal(first.code, 0, first.err);
   assert.match(first.out, /Jira: 3 new/, "task sources still sync in full");
   assert.match(first.out, /Confluence \(referenced only\): 0 new, 0 updated/);
-  assert.match(first.out, /Confluence: 2 new from references\./);
+  assert.match(first.out, /References, depth 1: 2 new \(Confluence 2\)\./);
+  assert.match(first.out, /Followed references 1 level deep\./);
+  assert.equal(first.out.match(/dev sync --full/g)?.length, 1, "an empty docs service says how to fetch it all, once");
+  assert.match(first.out, /Confluence has nothing in the workspace yet[^\n]*"dev sync --full"/);
   assert.match(first.out, /Confluence: 1 linked item is outside the scope, so not fetched:\n {2}http:\/\/[^\n]*\/wiki\/spaces\/OT\/pages\/300\/Other\n {4}linked from ABC-2\n {4}to fetch it: dev confluence scope add http:\/\/[^\n]*\/wiki\/spaces\/OT\/pages\/300\/Other\n {2}Then run "dev sync confluence"\./);
   assert.match(first.out, /to fetch it: dev jira scope add http:\/\/[^\n]*\/browse\/XYZ-7/);
   assert.doesNotMatch(first.out, /UTF-8/, "a lookalike key is never reported as outside the scope");
@@ -391,8 +405,10 @@ test("--referenced keeps docs that tasks point to up to date, without pulling wh
   assert.match(withImage, /## Attachments\n\n- \[diagram\.png\]\(attachments\/diagram-[0-9a-f]{12}\.png\) \(2 KB\)/);
   assert.match(withImage, /attachments: 1/);
 
-  const again = await dev(root, ["sync", "--referenced"]);
+  const again = await dev(root, ["sync"]);
   assert.match(again.out, /Jira: 0 new, 0 updated/, "local links are stable from one sync to the next");
+  assert.doesNotMatch(again.out, /nothing in the workspace yet/, "there's something here now, so no hint");
+  assert.doesNotMatch(again.out, /References, depth/, "nothing new to fetch");
   assert.equal(readFileSync(path.join(root, "jira", "ABC-2", "ticket.md"), "utf8"), linking);
   assert.ok(existsSync(path.join(root, "confluence", "SP", "Spec-100", "index.md")), "the spec ABC-1 points to");
   assert.ok(existsSync(path.join(root, "confluence", "SP", "Child-101", "index.md")), "the page ABC-2 points to");
@@ -401,7 +417,7 @@ test("--referenced keeps docs that tasks point to up to date, without pulling wh
   state.version = 4;
   state.childText = "Changed text";
   try {
-    const second = await dev(root, ["sync", "confluence", "--referenced"]);
+    const second = await dev(root, ["sync", "confluence"]);
     assert.match(second.out, /Confluence \(referenced only\): 0 new, 2 updated/);
     assert.match(readFileSync(path.join(root, "confluence", "SP", "Child-101", "index.md"), "utf8"), /Changed text/);
   } finally {
@@ -409,8 +425,136 @@ test("--referenced keeps docs that tasks point to up to date, without pulling wh
     state.childText = "Child text";
   }
 
-  writeFileSync(path.join(root, "dev.yaml"), readFileSync(path.join(root, "dev.yaml"), "utf8").replace(/(- service: atlassian:confluence\n)/, "$1    sync: referenced\n"));
-  assert.match((await dev(root, ["sync", "confluence"])).out, /Confluence \(referenced only\)/, "dev.yaml can make it the default");
+  // --full syncs the whole scope for one run.
+  const full = await dev(root, ["sync", "confluence", "--full"]);
+  assert.match(full.out, /Confluence: 1 new, \d+ updated, 0 removed\./);
+  assert.doesNotMatch(full.out, /referenced only/);
+  assert.ok(existsSync(path.join(root, "confluence", "SP", "Spec-100", "Child-101", "index.md")), "the whole tree");
+
+  // "sync: full" in dev.yaml makes that the default, and "sync: referenced" is still valid.
+  rmSync(path.join(root, "confluence"), { recursive: true, force: true });
+  const yaml = path.join(root, "dev.yaml");
+  writeFileSync(yaml, readFileSync(yaml, "utf8").replace(/(- service: atlassian:confluence\n)/, "$1    sync: full\n"));
+  const configured = await dev(root, ["sync", "confluence"]);
+  assert.match(configured.out, /Confluence: 2 new/);
+  assert.doesNotMatch(configured.out, /referenced only|dev sync --full/);
+  writeFileSync(yaml, readFileSync(yaml, "utf8").replace("sync: full", "sync: referenced"));
+  assert.match((await dev(root, ["sync", "confluence"])).out, /Confluence \(referenced only\)/);
+  assert.doesNotMatch((await dev(root, ["sync", "confluence", "--full"])).out, /referenced only/, "--full wins over dev.yaml for one run");
+});
+
+test("dev day start syncs docs as dev sync does, and --referenced is gone", async () => {
+  const root = await workspace();
+  assert.match((await dev(root, ["day", "start"])).out, /Confluence \(referenced only\)/);
+  const full = await dev(root, ["day", "start", "--full"]);
+  assert.doesNotMatch(full.out, /referenced only/);
+  assert.ok(existsSync(path.join(root, "confluence", "SP", "Spec-100", "Child-101", "index.md")));
+  const removed = await dev(root, ["sync", "--referenced"]);
+  assert.equal(removed.code, 1);
+  assert.match(removed.err, /unknown option '--referenced'/);
+});
+
+test("references are followed in rounds across services until nothing is new, up to the depth", async () => {
+  state.deep = true;
+  try {
+    const root = await workspace();
+    const first = await dev(root, ["sync"]);
+    assert.equal(first.code, 0, first.err);
+    // ABC-1 links the spec (1), which links Deep (2), which links a ticket and Deeper (3), and Deeper links Deepest (4).
+    assert.match(first.out, /References, depth 1: 2 new \(Confluence 2\)\./);
+    assert.match(first.out, /References, depth 2: 1 new \(Confluence 1\)\./);
+    assert.match(first.out, /References, depth 3: 2 new \(Jira 1, Confluence 1\)\./, "a page's link to a ticket crosses services");
+    assert.match(first.out, /Followed references 3 levels deep\./);
+    assert.match(first.out, /Stopped at the depth limit: 1 more link in the fetched items weren't followed\. To go deeper, run "dev sync --depth <n>"/);
+    for (const dir of ["Spec-100", "Deep-400", "Deeper-500"]) assert.ok(existsSync(path.join(root, "confluence", "SP", dir, "index.md")), dir);
+    assert.ok(existsSync(path.join(root, "jira", "ABC-3", "ticket.md")), "the ticket a page links is fetched");
+    assert.ok(!existsSync(path.join(root, "confluence", "SP", "Deepest-600")), "one level past the depth isn't");
+
+    // The links back (Deeper to Deep, Deep to the spec, the ticket to the spec) end the walk instead of looping.
+    // Nothing is new on the next run, and the cap is still said.
+    const again = await dev(root, ["sync"]);
+    assert.doesNotMatch(again.out, /References, depth/);
+    assert.match(again.out, /Stopped at the depth limit/);
+
+    const deeper = await dev(root, ["sync", "--depth", "4"]);
+    assert.match(deeper.out, /References, depth 4: 1 new \(Confluence 1\)\./);
+    assert.match(deeper.out, /Followed references 4 levels deep\./);
+    assert.doesNotMatch(deeper.out, /depth limit/);
+    assert.ok(existsSync(path.join(root, "confluence", "SP", "Deepest-600", "index.md")));
+  } finally {
+    state.deep = false;
+  }
+});
+
+test("--depth limits the rounds, and unlimited runs until nothing is new, even around a cycle", async () => {
+  state.deep = true;
+  try {
+    const one = await workspace();
+    const shallow = await dev(one, ["sync", "--depth", "1"]);
+    assert.match(shallow.out, /References, depth 1: 2 new/);
+    assert.doesNotMatch(shallow.out, /depth 2/);
+    assert.match(shallow.out, /Followed references 1 level deep\./);
+    assert.match(shallow.out, /Stopped at the depth limit: 1 more link/);
+    assert.ok(!existsSync(path.join(one, "confluence", "SP", "Deep-400")));
+
+    const root = await workspace();
+    const all = await dev(root, ["sync", "--depth", "unlimited"]);
+    assert.equal(all.code, 0, all.err);
+    assert.match(all.out, /Followed references 4 levels deep\./, "the links that lead back add nothing");
+    assert.doesNotMatch(all.out, /depth limit/);
+    assert.ok(existsSync(path.join(root, "confluence", "SP", "Deepest-600", "index.md")));
+
+    const bad = await dev(root, ["sync", "--depth", "0"]);
+    assert.equal(bad.code, 1);
+    assert.match(bad.err, /--depth[^\n]*whole number from 1 up, or unlimited/);
+  } finally {
+    state.deep = false;
+  }
+});
+
+test("depth in dev.yaml applies to the service it names, and --depth wins over it", async () => {
+  state.deep = true;
+  try {
+    const root = await workspace();
+    const yaml = path.join(root, "dev.yaml");
+    writeFileSync(yaml, readFileSync(yaml, "utf8").replace(/(- service: atlassian:confluence\n)/, "$1    depth: 2\n"));
+    const first = await dev(root, ["sync"]);
+    // Confluence goes two levels deep, so Deeper waits. Jira keeps the default of three, and the ticket is reached at depth 3.
+    assert.match(first.out, /References, depth 3: 1 new \(Jira 1\)\./);
+    assert.ok(existsSync(path.join(root, "confluence", "SP", "Deep-400", "index.md")));
+    assert.ok(existsSync(path.join(root, "jira", "ABC-3", "ticket.md")));
+    assert.ok(!existsSync(path.join(root, "confluence", "SP", "Deeper-500")));
+    assert.match(first.out, /Stopped at the depth limit: 1 more link/);
+
+    const over = await dev(root, ["sync", "--depth", "3"]);
+    assert.match(over.out, /References, depth 3: 1 new \(Confluence 1\)\./);
+    assert.ok(existsSync(path.join(root, "confluence", "SP", "Deeper-500", "index.md")));
+  } finally {
+    state.deep = false;
+  }
+});
+
+test("dev doctor reports a depth that isn't a number from 1 up or unlimited", async () => {
+  const root = await workspace();
+  const yaml = path.join(root, "dev.yaml");
+  writeFileSync(yaml, readFileSync(yaml, "utf8").replace(/(- service: atlassian:confluence\n)/, "$1    depth: 0\n"));
+  const doctor = await dev(root, ["doctor", "--offline"]);
+  assert.equal(doctor.code, 1);
+  assert.match(doctor.out, /atlassian:confluence's depth should be a whole number from 1 up, or unlimited, not 0/);
+  const sync = await dev(root, ["sync"]);
+  assert.equal(sync.code, 1, "a sync won't run on a config with problems");
+});
+
+test("links outside the scope are listed by service, including the ones found in fetched pages", async () => {
+  state.deep = true;
+  try {
+    const root = await workspace();
+    const result = await dev(root, ["sync"]);
+    assert.match(result.out, /Confluence: 1 linked item is outside the scope, so not fetched:\n {2}http:\/\/[^\n]*\/pages\/300\/Other\n {4}linked from ABC-2, Deep\n {4}to fetch it: dev confluence scope add http:\/\/[^\n]*\/pages\/300\/Other\n {2}Then run "dev sync confluence"/);
+    assert.match(result.out, /Jira: 1 linked item is outside the scope, so not fetched:\n {2}http:\/\/[^\n]*\/browse\/XYZ-7\n {4}linked from ABC-2, Deep\n {4}to fetch it: dev jira scope add http:\/\/[^\n]*\/browse\/XYZ-7/);
+  } finally {
+    state.deep = false;
+  }
 });
 
 test("jira lists its tasks, marking the ones assigned to you", async () => {
@@ -444,8 +588,8 @@ test("the sweep reads every open ticket, not only those in scope", async () => {
   // ABC-9 is outside the scope, open, and links the spec. ABC-1 no longer does.
   writeFileSync(path.join(root, "jira", "ABC-1", "ticket.md"), readFileSync(path.join(root, "jira", "ABC-1", "ticket.md"), "utf8").replace(/\[spec\]\([^)]*\)/, "spec"));
   rmSync(path.join(root, "confluence"), { recursive: true, force: true });
-  const result = await dev(root, ["sync", "confluence", "--referenced"]);
-  assert.match(result.out, /Confluence: \d+ new from references/);
+  const result = await dev(root, ["sync", "confluence"]);
+  assert.match(result.out, /References, depth 1: 2 new \(Confluence 2\)/);
   assert.ok(existsSync(path.join(root, "confluence", "SP", "Spec-100", "index.md")));
 });
 

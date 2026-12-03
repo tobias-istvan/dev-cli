@@ -1,7 +1,7 @@
 import { withRefresh } from "./core/refresh.ts";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { Command } from "commander";
+import { Command, InvalidArgumentError } from "commander";
 import type { Registry } from "./plugins/registry.ts";
 import type { Output, ServiceEntry } from "./plugins/types.ts";
 import { workspaceServiceContext } from "./core/context.ts";
@@ -137,6 +137,13 @@ Changing the scope is the person's call: the command check asks before an agent 
       await (writes ? withRefresh(root, `dev ${entry.service.id} ${definition.name}`, run) : run());
     });
   }
+}
+
+/** The value of --depth: a whole number from 1 up, or "unlimited". */
+function parseDepth(value: string): number | "unlimited" {
+  if (value === "unlimited") return value;
+  if (/^[1-9]\d*$/.test(value)) return Number(value);
+  throw new InvalidArgumentError("Use a whole number from 1 up, or unlimited.");
 }
 
 export function buildProgram({ registry, out }: ProgramOptions): Command {
@@ -348,23 +355,28 @@ branch. Task notes in tasks/ are never removed.`),
     .command("sync")
     .description("Sync every enabled service, or one")
     .argument("[service]", "Only this service, like jira")
-    .option("--referenced", "For docs services, only update what's here and fetch what tasks point to")
+    .option("--full", "Sync the whole scope of every docs service, not only what tasks point to")
+    .option("--depth <n>", "How many levels of references to follow: a number, or unlimited (default 3)", parseDepth)
     .option("--recover", "Release an unreadable lock left by an interrupted sync")
     .addHelpText(
       "after",
       details(`
-Task sources, like Jira, always sync their whole scope. With --referenced, other services
-only update the items already in the workspace, and fetch new ones that open tasks or PRs
-point to. Set "sync: referenced" on a service in dev.yaml to make that its default.
+Task sources, like Jira, always sync their whole scope. Docs services, like Confluence and
+Notion, only update the items already in the workspace, and fetch what open tasks and PRs
+point to. --full syncs the whole scope of every docs service for this run. Set "sync: full"
+on a service in dev.yaml to make that its default.
 
-Every sync ends by fetching what open tasks and PRs point to. Each service only fetches
-within its scope, unless dev.yaml sets "fetch: anywhere" for it.
+Every sync ends by fetching what open tasks and PRs point to, then what those point to, and
+so on, in rounds across every service, until nothing new turns up or the depth is reached.
+The links in tasks and PRs are depth 1. --depth sets how far to go, for every service; set
+"depth" on a service in dev.yaml to set it for one. Each service only fetches within its
+scope, unless dev.yaml sets "fetch: anywhere" for it, and lists the links it left out.
 
 One service failing never stops the others. Review the changes before committing them.`),
     )
-    .action(async (service: string | undefined, options: { referenced?: boolean; recover?: boolean }) => {
+    .action(async (service: string | undefined, options: { full?: boolean; depth?: number | "unlimited"; recover?: boolean }) => {
       const { runSync } = await import("./commands/sync.ts");
-      await runSync(registry, out, service, { referenced: Boolean(options.referenced), recover: Boolean(options.recover) });
+      await runSync(registry, out, service, { full: Boolean(options.full), depth: options.depth, recover: Boolean(options.recover) });
     });
 
   const day = program.command("day").description("Start and end the working day");
@@ -373,7 +385,7 @@ One service failing never stops the others. Review the changes before committing
     .command("start")
     .description("Update the code and every service, then write snapshot.md")
     .option("--no-sync", "Only rewrite snapshot.md from what's on disk")
-    .option("--referenced", "Sync docs services as dev sync --referenced does")
+    .option("--full", "Sync the whole scope of every docs service, as dev sync --full does")
     .addHelpText(
       "after",
       details(`
@@ -381,9 +393,9 @@ Fetches the code and fast-forwards the base branch when that's safe, syncs every
 service, then writes snapshot.md: the last session's next steps, the tasks in flight, and
 what each service has to say. A step that fails doesn't stop the others.`),
     )
-    .action(async (options: { sync?: boolean; referenced?: boolean }) => {
+    .action(async (options: { sync?: boolean; full?: boolean }) => {
       const { runDayStart } = await import("./commands/day.ts");
-      await runDayStart(registry, out, { sync: options.sync !== false, referenced: Boolean(options.referenced) });
+      await runDayStart(registry, out, { sync: options.sync !== false, full: Boolean(options.full) });
     });
 
   day

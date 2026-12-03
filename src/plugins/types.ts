@@ -53,6 +53,8 @@ export interface ServiceSettings {
   fetch: "within-scope" | "anywhere";
   /** "full" syncs the whole scope; "referenced" keeps only what tasks point to up to date. */
   sync: "full" | "referenced";
+  /** How many levels of references to follow into this service: the links in tasks and PRs are level 1. */
+  depth: number | "unlimited";
 }
 
 export interface ServiceContext extends PluginContext {
@@ -318,8 +320,9 @@ export interface Service {
   /** For task sources, like Jira: what work there is. Their items drive the reference sweep. */
   tasks?: TasksCapability;
   /**
-   * For "referenced" syncing: update the items already in the workspace, without pulling
-   * the rest of the scope. New items arrive through the reference sweep.
+   * For "referenced" syncing, which is the default for a service that isn't a task source:
+   * update the items already in the workspace, without pulling the rest of the scope. New
+   * items arrive through the reference sweep. A service without it always syncs in full.
    */
   refresh?(context: ServiceContext): Promise<SyncReport>;
   /**

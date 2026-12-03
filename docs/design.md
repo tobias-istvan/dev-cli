@@ -138,7 +138,8 @@ Each service entry can also say how it syncs and what it may fetch:
 ```yaml
   - service: atlassian:confluence
     scope: { spaces: [DOCS] }
-    sync: referenced     # default full
+    sync: full           # default referenced, for a docs service
+    depth: unlimited     # default 3
     fetch: anywhere      # default within-scope
 ```
 
@@ -146,11 +147,16 @@ Each service entry can also say how it syncs and what it may fetch:
   its scope, even when a task or PR links to it. Briefs and PRs list those links as
   outside the scope, so a person can open them. Companies wary of AI reading everything
   keep the default. Like the command check, this limits dev, not the token.
-- **`sync`:** task sources, like Jira, always sync their whole scope. Other services can
-  sync `referenced`: they only update the items already in the workspace and fetch new
-  ones that open tasks or PRs point to. `dev sync --referenced` does the same for one run.
+- **`sync`:** task sources, like Jira, always sync their whole scope. Docs services sync
+  `referenced` by default: they only update the items already in the workspace and fetch
+  new ones that open tasks or PRs point to. `sync: full`, or `dev sync --full` for one run,
+  syncs their whole scope. A service without a `refresh` capability always syncs in full.
 - **Every sync ends with a sweep:** what open tasks and open PRs point to is fetched from
-  the other services, within their scope.
+  the other services, within their scope. The sweep then reads what it fetched for more
+  links and fetches those, in rounds across every service, until nothing is new or the
+  depth is reached. Links in tasks and PRs are depth 1. `depth` on a service, or
+  `dev sync --depth <n>`, sets it; the default is 3. Fetched references are remembered, so a
+  cycle of links ends.
 - **Nothing is removed for leaving the scope.** A ticket or page tree that left it, or a PR
   that was merged, keeps its file, marked `inScope: false` or with its new status. Files are
   cheap, and the history is worth keeping. Within a Confluence tree, a page renamed or moved
@@ -200,7 +206,7 @@ block.
 | `dev index [service]` | Rebuilds service folders' `index.md` from front matter |
 | `dev add <service>`, `dev remove <service>` | Enable or disable one service, as init does |
 | `dev login <plugin>`, `dev logout <plugin>` | Log in or out. People only, never agents |
-| `dev sync [service] [--referenced]` | Sync every enabled service, or one; with `--referenced`, docs services only keep what tasks point to |
+| `dev sync [service] [--full] [--depth <n>]` | Sync every enabled service, or one. Docs services only keep what tasks point to, unless `--full`; `--depth` sets how many levels of references to follow |
 | `dev day start`, `dev day end` | Refresh and write the snapshot; save sessions and the day summary |
 | `dev task start <ref>` | Fetch the item and what it links to, create the worktree and notes |
 | `dev task list [--mine] [--all] [--refresh]` | The tasks from every task source, from the last sync: what's yours, what's open |

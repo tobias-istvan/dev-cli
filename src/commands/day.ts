@@ -13,7 +13,7 @@ import { repositoryDir } from "../core/worktree.ts";
 import { requireWorkspaceRoot } from "../core/workspace.ts";
 import { syncServices } from "./sync.ts";
 
-export async function runDayStart(registry: Registry, out: Output, options: { sync: boolean; referenced: boolean }): Promise<void> {
+export async function runDayStart(registry: Registry, out: Output, options: { sync: boolean; full: boolean }): Promise<void> {
   const root = requireWorkspaceRoot();
   const config = loadConfig(root);
   let ok = true;
@@ -31,7 +31,7 @@ export async function runDayStart(registry: Registry, out: Output, options: { sy
   if (!ok) process.exitCode = 1;
 }
 
-async function refresh(root: string, config: ProjectConfig, registry: Registry, out: Output, options: { sync: boolean; referenced: boolean }): Promise<boolean> {
+async function refresh(root: string, config: ProjectConfig, registry: Registry, out: Output, options: { sync: boolean; full: boolean }): Promise<boolean> {
   let ok = true;
   if (options.sync) {
     if (existsSync(path.join(repositoryDir(root), ".git"))) {
@@ -48,7 +48,7 @@ async function refresh(root: string, config: ProjectConfig, registry: Registry, 
         out.warn(`Code: couldn't update. ${(error as Error).message}`);
       }
     }
-    ok = (await syncServices(root, config, registry, out, enabledServices(config, registry), { referenced: options.referenced })) && ok;
+    ok = (await syncServices(root, config, registry, out, enabledServices(config, registry), { full: options.full })) && ok;
   }
 
   const snapshot = await step(out, "Writing snapshot.md", () => buildSnapshot(root, config, registry, out, today()));
