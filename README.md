@@ -282,7 +282,8 @@ services:
     scope:
       spaces: [DOCS]              # whole spaces
       roots: [12345, 67890]       # page trees from any space
-    sync: referenced              # full (default) or referenced
+    sync: full                    # referenced (default for docs services) or full
+    depth: 3                      # levels of references to follow into it: 3 (default), 1 up, or unlimited
     fetch: within-scope           # within-scope (default) or anywhere
 
   - service: figma:figma
@@ -299,7 +300,8 @@ conventions:
 | `versioning.repo` | `owner/name` on GitHub, `group/project` on GitLab |
 | `services[].service` | `<plugin>:<service>` |
 | `services[].scope` | What the service syncs. Its shape depends on the service; see [Services](#services) |
-| `services[].sync` | `full` or `referenced`. See [Syncing](#syncing) |
+| `services[].sync` | `referenced` (the default for docs services) or `full`. See [Syncing](#syncing) |
+| `services[].depth` | How many levels of references to follow into the service: a whole number from 1 up, or `unlimited`. Default 3. See [Syncing](#syncing) |
 | `services[].fetch` | `within-scope` or `anywhere`. See [The scope boundary](#the-scope-boundary) |
 | `conventions.branch` | Branch names for tasks. `{type}` is `feature`, `fix` or `chore`, from the item |
 | `conventions.worktreeFiles` | Local-only files, like `.env.local`, copied into each new worktree. Only files git ignores are copied, so they can't be committed by accident |
@@ -485,13 +487,18 @@ scope:
 ```sh
 dev sync                 # every service
 dev sync jira            # one
-dev sync --referenced    # reference sources only refresh what's here
+dev sync --full          # the whole scope of every docs service, for this run
+dev sync --depth 5       # follow references five levels deep, for this run
 ```
 
-1. **Each service syncs its scope.** One failing never stops the others; each failure is
-   listed with its fix.
+1. **Each service syncs.** Task sources, like Jira, sync their whole scope. Docs services,
+   like Confluence and Notion, refresh the pages already in the workspace and leave the
+   rest of their scope alone. One failing never stops the others; each failure is listed
+   with its fix.
 2. **The sweep:** what every open task and open pull request points to is fetched from the
    other services, within their scope. That includes tasks fetched as context, like parents.
+   Then what the fetched items point to is fetched, and so on. See
+   [Following references](#following-references).
 3. **Indexes are rebuilt.**
 
 A file whose only change would be its sync time is left exactly as it was, so `git diff`
@@ -515,20 +522,46 @@ anywhere.
 
 ### Full and referenced
 
-| | Task sources | Reference sources |
+| | Task sources | Docs services |
 | --- | --- | --- |
-| `full` (default) | The whole scope | The whole scope |
-| `referenced` | The whole scope | Only items already here, refreshed if they changed, plus what the sweep finds |
+| `referenced` (default for docs services) | The whole scope | Only items already here, refreshed if they changed, plus what the sweep finds |
+| `full` | The whole scope | The whole scope |
 
-Use `referenced` when you don't want every page of a space, only what the work points to.
-Set `sync: referenced` on a service in `dev.yaml` to make it its default, or pass
-`--referenced` for one run.
+A fresh `dev sync` fetches only what open tasks and PRs point to, and what those point to,
+so a big space isn't pulled in for a few tickets. A docs service with nothing in the
+workspace yet says so, and names `dev sync --full`, which syncs the whole scope of every docs
+service for that run. Set `sync: full` on a service in `dev.yaml` to make that its default.
+`sync: referenced` is still valid. A service that can't refresh what's here syncs in full.
+
+### Following references
+
+The sweep works in rounds. The links in open tasks, open PRs and in-scope pages are
+**depth 1**. The items they fetch are read for more links, and those are fetched at depth 2,
+and so on, until a round finds nothing new or the depth is reached. A reference is fetched
+once, so pages that link each other don't loop. A round spans every service, so a Jira ticket
+can lead to a Notion page that leads to a Confluence page.
+
+The default depth is 3. `--depth <n>` (a whole number from 1 up, or `unlimited`) sets it for
+one run, for every service. `depth: <n>` or `depth: unlimited` on a service in `dev.yaml`
+sets how deep references into that service are followed; `--depth` wins over it.
+
+The sync says what each round fetched and how deep it went, and says when the limit stopped
+it:
+
+```
+References, depth 1: 2 new (Confluence 2).
+References, depth 2: 1 new (Confluence 1).
+References, depth 3: 2 new (Jira 1, Confluence 1).
+Followed references 3 levels deep.
+Stopped at the depth limit: 1 more link in the fetched items weren't followed. To go deeper, run "dev sync --depth <n>", or set "depth" for the service in dev.yaml.
+```
 
 ### The scope boundary
 
 With `fetch: within-scope`, the default, a service never fetches an item outside its scope,
 even when a task links to it. To decide whether a page is inside, dev reads only its metadata,
-like its space or its parents, never its content. Links outside are listed:
+like its space or its parents, never its content. Links outside are listed, grouped by
+service, with the files that point to them, including pages the sweep fetched:
 
 ```
 Confluence: 1 linked item is outside the scope, so not fetched:
@@ -764,10 +797,10 @@ anything.
 
 | Command | Does |
 | --- | --- |
-| `dev day start` | Update the code, sync, write `snapshot.md`. `--no-sync`, `--referenced` |
+| `dev day start` | Update the code, sync, write `snapshot.md`. `--no-sync`, `--full` |
 | `dev day status` | Whether a sync is running, and when `snapshot.md` was written |
 | `dev day end` | Save sessions, update the day summary. `--date <YYYY-MM-DD>` |
-| `dev sync [service]` | Sync every service, or one. `--referenced` |
+| `dev sync [service]` | Sync every service, or one. `--full`, `--depth <n>` |
 | `dev index [service]` | Rebuild indexes from what's on disk |
 | `dev task list` | Tasks from every task source. `--mine`, `--all`, `--refresh`, `--json` |
 | `dev task start <ref>` | Worktree, branch and notes for a task. `--title`, `--type`, `--base` |

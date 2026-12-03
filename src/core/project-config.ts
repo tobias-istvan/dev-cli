@@ -21,8 +21,10 @@ export interface ServiceConfig {
   scope: Scope;
   /** Absent means within-scope. */
   fetch?: "within-scope" | "anywhere";
-  /** Absent means full. */
+  /** Absent means referenced for a docs service that can refresh, and full for everything else. */
   sync?: "full" | "referenced";
+  /** How many levels of references to follow into this service. Absent means 3. */
+  depth?: number | "unlimited";
 }
 
 export interface ProjectConfig {
@@ -116,12 +118,17 @@ export function parseConfig(text: string): { config: ProjectConfig; problems: Pr
       problems.push({ message: `${entry.service}'s sync should be full or referenced, not "${String(entry.sync)}".` });
       continue;
     }
+    if (entry.depth !== undefined && entry.depth !== "unlimited" && !(typeof entry.depth === "number" && Number.isInteger(entry.depth) && entry.depth >= 1)) {
+      problems.push({ message: `${entry.service}'s depth should be a whole number from 1 up, or unlimited, not ${JSON.stringify(entry.depth)}.` });
+      continue;
+    }
     seen.add(entry.service);
     config.services.push({
       service: entry.service,
       scope: (entry.scope as Scope | undefined) ?? {},
       ...(entry.fetch ? { fetch: entry.fetch } : {}),
       ...(entry.sync ? { sync: entry.sync } : {}),
+      ...(entry.depth !== undefined ? { depth: entry.depth as number | "unlimited" } : {}),
     });
   }
 
@@ -181,6 +188,7 @@ export function saveConfig(root: string, config: ProjectConfig): void {
     if (Object.keys(s.scope).length > 0) entry.scope = s.scope;
     if (s.fetch) entry.fetch = s.fetch;
     if (s.sync) entry.sync = s.sync;
+    if (s.depth !== undefined) entry.depth = s.depth;
     return entry;
   });
   if (Object.keys(config.conventions).length > 0) data.conventions = config.conventions;

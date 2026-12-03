@@ -172,6 +172,36 @@ conventions: { branch: "feature/x" }
   assert.match(parseConfig("").problems[0]?.message ?? "", /empty/);
 });
 
+test("a service's sync and depth are checked, and kept when dev.yaml is saved", () => {
+  const good = parseConfig(`
+version: 1
+services:
+  - { service: example:notes, sync: referenced, depth: 2 }
+  - { service: example:boards, sync: full, depth: unlimited }
+`);
+  assert.deepEqual(good.problems, []);
+  assert.deepEqual(good.config.services.map((s) => [s.sync, s.depth]), [["referenced", 2], ["full", "unlimited"]]);
+
+  const bad = parseConfig(`
+version: 1
+services:
+  - { service: example:notes, depth: 0 }
+  - { service: example:boards, depth: deep }
+  - { service: example:more, depth: 1.5 }
+  - { service: example:less, sync: sometimes }
+`);
+  const messages = bad.problems.map((p) => p.message);
+  assert.equal(messages.length, 4);
+  assert.match(messages[0] ?? "", /example:notes's depth should be a whole number from 1 up, or unlimited, not 0/);
+  assert.match(messages[1] ?? "", /example:boards's depth .* not "deep"/);
+  assert.match(messages[2] ?? "", /example:more's depth .* not 1\.5/);
+  assert.match(messages[3] ?? "", /example:less's sync should be full or referenced/);
+
+  const root = workspace();
+  saveConfig(root, good.config);
+  assert.deepEqual(parseConfig(readFileSync(path.join(root, "dev.yaml"), "utf8")).config.services, good.config.services);
+});
+
 test("saving dev.yaml keeps its comments", () => {
   const root = workspace();
   const { config } = parseConfig(CONFIG);

@@ -103,7 +103,7 @@ const handbook = (root: string) => path.join(root, "notion", "Handbook-000000010
 
 test("a Notion page tree is mirrored with its child pages, databases and rows", async () => {
   const root = workspace();
-  const synced = await dev(root, ["sync", "notion"]);
+  const synced = await dev(root, ["sync", "notion", "--full"]);
   assert.equal(synced.code, 0, synced.err);
   assert.match(synced.out, /Notion: 4 new, 0 updated, 0 removed\./);
 
@@ -126,13 +126,13 @@ test("a Notion page tree is mirrored with its child pages, databases and rows", 
 
 test("only pages edited since the last sync are fetched again", async () => {
   const root = workspace();
-  await dev(root, ["sync", "notion"]);
-  assert.match((await dev(root, ["sync", "notion"])).out, /Notion: 0 new, 0 updated/);
+  await dev(root, ["sync", "notion", "--full"]);
+  assert.match((await dev(root, ["sync", "notion", "--full"])).out, /Notion: 0 new, 0 updated/);
 
   state.childEdited = "2026-11-09T10:00:00.000Z";
   state.childText = "Changed child";
   try {
-    assert.match((await dev(root, ["sync", "notion"])).out, /Notion: 0 new, 1 updated/);
+    assert.match((await dev(root, ["sync", "notion", "--full"])).out, /Notion: 0 new, 1 updated/);
     assert.match(readFileSync(path.join(handbook(root), "Onboarding-000000020000", "index.md"), "utf8"), /Changed child/);
   } finally {
     state.childEdited = "2026-11-01T10:00:00.000Z";
@@ -160,12 +160,12 @@ test("Notion links are recognised, and pages outside the scope aren't fetched", 
 
 test("pull writes one page again, by its file, link or id, even when Notion says it's unchanged", async () => {
   const root = workspace();
-  await dev(root, ["sync", "notion"]);
+  await dev(root, ["sync", "notion", "--full"]);
   const file = path.join(handbook(root), "Onboarding-000000020000", "index.md");
 
   state.childText = "Edited without a new timestamp";
   try {
-    assert.match((await dev(root, ["sync", "notion"])).out, /Notion: 0 new, 0 updated/, "a sync trusts the timestamp");
+    assert.match((await dev(root, ["sync", "notion", "--full"])).out, /Notion: 0 new, 0 updated/, "a sync trusts the timestamp");
     const pulled = await dev(root, ["notion", "pull", file]);
     assert.equal(pulled.code, 0, pulled.err);
     assert.match(pulled.out, /notion\/Handbook-000000010000\/Onboarding-000000020000\/index\.md/);
