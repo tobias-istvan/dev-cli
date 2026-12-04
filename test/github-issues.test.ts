@@ -1,4 +1,3 @@
-import { taskId } from "../src/core/tasks.ts";
 /** GitHub Issues as a second task source, against a fake GitHub API. */
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
@@ -155,8 +154,8 @@ test("task start on an issue fetches it and what it links to, with a fix branch 
   const result = await dev(root, ["task", "start", "acme/web#5"]);
   assert.equal(result.code, 0, result.err);
   assert.match(result.out, /GitHub Issues: Login button/);
-  assert.ok(result.out.includes(`on fix/${taskId("github-issues:acme/web#5")}-login-button`));
-  const brief = readFileSync(path.join(root, "tasks", taskId("github-issues:acme/web#5"), "brief.md"), "utf8");
+  assert.ok(result.out.includes(`on fix/5-login-button`));
+  const brief = readFileSync(path.join(root, "tasks", "5", "brief.md"), "utf8");
   assert.match(brief, /\[github-issues\/acme-web-5\/issue\.md\]/);
   assert.match(brief, /\[notes\/N-1\.md\]/);
 });

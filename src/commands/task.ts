@@ -8,7 +8,7 @@ import { DevError } from "../core/output.ts";
 import { count, step } from "../core/progress.ts";
 import { loadConfig, type ProjectConfig } from "../core/project-config.ts";
 import { enabledServices } from "../core/scaffold.ts";
-import { legacyTaskId, taskDir, taskId, writeTaskNotes } from "../core/tasks.ts";
+import { findIssueTask, findTask, legacyTaskId, newIssueTaskId, parseIssueRef, reposInScope, taskDir, taskId, writeTaskNotes, type IssueContext } from "../core/tasks.ts";
 import {
   branchName,
   copyLocalFiles,
@@ -31,6 +31,10 @@ export interface StartOptions {
   title?: string;
   type?: string;
   base?: string;
+}
+
+function issueContext(config: ProjectConfig, registry: Registry): IssueContext {
+  return { ...(config.versioning ? { own: config.versioning.repo } : {}), scope: reposInScope(config), services: enabledServices(config, registry).map((entry) => entry.service.id) };
 }
 
 /** The first enabled service that recognises the whole reference, with what it knows. */
@@ -103,9 +107,20 @@ export async function runTaskStart(registry: Registry, out: Output, ref: string,
   const repo = requireClone(root);
 
   const resolved = await resolve(root, config, registry, ref, out);
-  const legacy = legacyTaskId(resolved?.reference.id ?? ref);
-  const resumable = legacy !== null && (existsSync(worktreeDir(root, legacy)) || existsSync(taskDir(root, legacy)));
-  const id = resumable ? legacy : taskId(resolved && /[/#]/.test(resolved.reference.id) ? `${resolved.entry.service.id}:${resolved.reference.id}` : resolved?.reference.id ?? ref);
+  // An issue is its number or <repo>-<N>, the same from every service. One already started is resumed under the id it has.
+  const context = issueContext(config, registry);
+  const issue = resolved ? parseIssueRef(resolved.reference.id) : null;
+  let id: string;
+  if (issue) {
+    const started = findIssueTask(root, issue, context);
+    const fresh = started ? null : newIssueTaskId(root, issue, context);
+    if (fresh?.taken) out.warn(`Task id ${fresh.taken} is already used by something else, so this task is ${fresh.id}.`);
+    id = started ?? fresh!.id;
+  } else {
+    const legacy = legacyTaskId(resolved?.reference.id ?? ref);
+    const resumable = legacy !== null && (existsSync(worktreeDir(root, legacy)) || existsSync(taskDir(root, legacy)));
+    id = resumable ? legacy : taskId(resolved && /[/#]/.test(resolved.reference.id) ? `${resolved.entry.service.id}:${resolved.reference.id}` : resolved?.reference.id ?? ref);
+  }
   const title = options.title ?? resolved?.context.title ?? ref;
   const type = options.type ?? resolved?.context.type ?? "feature";
 
@@ -114,7 +129,7 @@ export async function runTaskStart(registry: Registry, out: Output, ref: string,
   const copies = await copyLocalFiles(repo, worktree.path, config.conventions.worktreeFiles ?? []);
 
   const template = [".github/PULL_REQUEST_TEMPLATE.md", ".github/pull_request_template.md", "PULL_REQUEST_TEMPLATE.md"].find((f) => existsSync(path.join(repo, f))) ?? null;
-  const notes = await writeTaskNotes(root, { id, title, branch: worktree.branch, sources: resolved?.context.files ?? [], prTemplate: template, notFetched: resolved?.context.notFetched ?? [] });
+  const notes = await writeTaskNotes(root, { id, title, branch: worktree.branch, ...(issue ? { issue: `${issue.repo}#${issue.number}` } : {}), sources: resolved?.context.files ?? [], prTemplate: template, notFetched: resolved?.context.notFetched ?? [] });
 
   out.info(resolved ? `${resolved.entry.service.title}: ${title}` : `Task: ${title}`);
   out.info(`Worktree: worktrees/${id} on ${worktree.branch}${worktree.existed ? ", already there and left as it was" : `, from ${worktree.base}`}`);
@@ -126,13 +141,14 @@ export async function runTaskStart(registry: Registry, out: Output, ref: string,
   out.info(`\nDone: next, fill in tasks/${id}/brief.md and work in worktrees/${id}. Nothing was pushed.`);
 }
 
-export async function runTaskStatus(out: Output, id?: string): Promise<void> {
+export async function runTaskStatus(registry: Registry, out: Output, ref?: string): Promise<void> {
   const root = requireWorkspaceRoot();
   const base = await defaultBranch(requireClone(root));
 
-  if (id) {
+  if (ref) {
+    const id = findTask(root, ref, issueContext(loadConfig(root), registry)) ?? ref;
     if (!existsSync(worktreeDir(root, id))) {
-      throw new DevError(`There's no worktree for ${id}.`, `Start it with "dev task start ${id}".`);
+      throw new DevError(`There's no worktree for ${ref}.`, `Start it with "dev task start ${ref}".`);
     }
     const state = await inspectWorktree(root, id, base);
     out.info(`${id} on ${state.branch}`);

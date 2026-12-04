@@ -289,6 +289,9 @@ A file you've edited by hand is left as it is and listed, so this is always safe
 When an enabled service recognises the reference, its item and what it links to are
 fetched, and the brief links to them. Otherwise the reference is the task's name.
 
+A task from an issue is named by the issue's number, like 16. For an issue in another
+repository it's <repo>-<N>, like api-42. Every other task command takes the same reference.
+
 Creates worktrees/<id> on a new branch from the latest base, and tasks/<id>/brief.md and
 progress.md. Safe to re-run: an existing worktree or note is left as it is. It never
 pushes.`),
@@ -323,10 +326,10 @@ are context, not your work, unless they're also marked mine.`),
   task
     .command("status")
     .description("Show the tasks in flight, or one task's state")
-    .argument("[id]", "A task, for its commits and changes")
-    .action(async (id: string | undefined) => {
+    .argument("[task]", "A task, for its commits and changes: 16, #16, owner/repo#16, the issue's link, or its folder name")
+    .action(async (task: string | undefined) => {
       const { runTaskStatus } = await import("./commands/task.ts");
-      await runTaskStatus(out, id);
+      await runTaskStatus(registry, out, task);
     });
 
   task

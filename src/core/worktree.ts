@@ -28,17 +28,24 @@ export function requireClone(root: string): string {
   return repo;
 }
 
+const SLUG_WORDS = 4;
+const SLUG_LENGTH = 40;
+
+/** A short label for a branch: at most 4 words and 40 characters, never a half word or a trailing dash. */
 export function slugify(text: string): string {
-  return (
-    text
-      .toLowerCase()
-      .replace(/\[[^\]]*\]/g, " ")
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .split("-")
-      .slice(0, 8)
-      .join("-") || "work"
-  );
+  const words = text
+    .toLowerCase()
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .split("-")
+    .slice(0, SLUG_WORDS);
+  const kept: string[] = [];
+  for (const word of words) {
+    if ([...kept, word].join("-").length > SLUG_LENGTH) break;
+    kept.push(word);
+  }
+  return kept.join("-") || "work";
 }
 
 export function branchName(pattern: string, values: { type: string; id: string; slug: string }): string {

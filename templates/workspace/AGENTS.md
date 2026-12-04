@@ -21,6 +21,10 @@ the services yourself.
 | `tasks/<task>/` | Each task's brief, progress, decisions and PR description. Never deleted |
 {{folders}}
 
+A task from an issue is named by its number: issue #16 is `worktrees/16/` and `tasks/16/`.
+An issue in another repository is `<repo>-<N>`, like `api-42`. Every `dev task` command takes
+the number, `#16`, `owner/repo#16`, the issue's link or the folder name.
+
 ## Rules
 
 1. **Read the index first.** Each service folder has an `index.md`. Read it, then open only
