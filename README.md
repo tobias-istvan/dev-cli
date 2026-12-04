@@ -11,6 +11,7 @@ cd ~/work/web
 dev day start                 # sync everything and write snapshot.md: what to work on
 dev task list --mine          # your open tickets and issues
 dev task start ABC-123        # worktree, branch and brief, with the ticket, its parent and its specs
+dev task start 42             # the same for issue #42 in the workspace's repository
 ```
 
 - **One workspace per repository**, with a `dev.yaml` the team shares and commits.
@@ -577,9 +578,19 @@ Issues and GitHub Projects.
 
 ```sh
 dev task start ABC-123
-dev task start acme/web#42
+dev task start 42                        # issue #42 in the workspace's repository
+dev task start acme/api#7                # an issue in another repository in scope
 dev task start "Try the new layout"      # a task with no ticket
 ```
+
+A task from an issue is named by the issue's number, so `#42` gets `worktrees/42`,
+`tasks/42/` and a branch like `feature/42-update-the-search-box`. An issue in another
+repository in scope is `<repo>-<N>`, like `api-7`, with the owner too only when two
+repositories in scope share a name (`acme-api-7`). Issues and pull requests share one number
+space on GitHub and GitLab, and the same issue gets the same id from every service, so a
+GitHub Projects item for #42 resumes task `42`. If the short id is already taken by something
+else, `dev` uses the prefixed form and says so. The branch label is the title's first 4 words,
+within 40 characters.
 
 1. If an enabled service recognises the reference, its item is fetched, with what it links to:
    a ticket's parent, and the Confluence pages and Figma designs either one mentions.
@@ -597,10 +608,14 @@ Running it again leaves the worktree, brief and progress note as they are. It ne
 
 ```sh
 dev task status               # every task in flight: commits, uncommitted changes, how far behind
-dev task status ABC-123       # one task's commits and changed files
+dev task status 42            # one task's commits and changed files
 dev task cleanup              # which worktrees can go, and why the rest can't
 dev task cleanup --remove     # remove the safe ones
 ```
+
+Every command that takes a task accepts any reference to it: `42`, `#42`, `acme/web#42`, the
+issue's URL, or the folder name. Tasks started before short ids keep their folders and branches, and
+are found by the same references.
 
 A worktree is **safe to remove** when nothing would be lost: no uncommitted changes, and every
 commit already in the default branch or on a freshly fetched remote upstream. `tasks/<id>/` is never
@@ -771,7 +786,7 @@ anything.
 | `dev index [service]` | Rebuild indexes from what's on disk |
 | `dev task list` | Tasks from every task source. `--mine`, `--all`, `--refresh`, `--json` |
 | `dev task start <ref>` | Worktree, branch and notes for a task. `--title`, `--type`, `--base` |
-| `dev task status [id]` | What's in flight, or one task |
+| `dev task status [task]` | What's in flight, or one task: `42`, `#42`, `owner/repo#42`, its URL or folder name |
 | `dev task cleanup` | Which worktrees can go. `--remove` |
 | `dev check "<command>"` | What the command check decides |
 
@@ -921,7 +936,9 @@ machine. That local provenance is stored outside the workspace, so a committed s
 reference alone cannot request another local transcript. Rewriting history or cloning a
 workspace does not import another machine's transcript-export permission.
 
-Task names transformed into folder names include a short identity hash; issue task IDs
-also include their source service. Use the worktree/notes paths printed by `dev task start`.
+Task names without a ticket that need changing into folder names include a short identity hash.
+Issue task ids are the issue's number, or `<repo>-<N>` for another repository; the brief records
+the issue it came from, and tasks started before short ids (named with the service and a hash)
+are still found by their issue. Use the worktree/notes paths printed by `dev task start`.
 For ambiguous issue references, prefix the service, for example
 `dev task start github-issues:acme/web#42`.

@@ -130,6 +130,12 @@ sources:                       # only what the link graph can't find; see below
 
 `pr` is filled in by dev once it finds the task's pull or merge request.
 
+A task started from an issue is named by the issue's number, like `16`, or `<repo>-<N>` for
+another repository, and its brief records the issue as `issue: "acme/web#16"`. Every task
+command takes that number, `#16`, `owner/repo#16`, the issue's URL or the folder name; older
+tasks, named with the service and a hash, are found by the same references. So a skill is
+started with "run task-plan for #16", not with the folder name.
+
 ## Rounds
 
 One task is one ticket and one folder, with one PR at a time. When a ticket is reopened
